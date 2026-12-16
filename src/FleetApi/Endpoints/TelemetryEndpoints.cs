@@ -2,6 +2,7 @@ using FleetApi.Alerts;
 using FleetApi.Contracts;
 using FleetApi.Data;
 using FleetApi.Domain;
+using FleetApi.Routing;
 using Microsoft.EntityFrameworkCore;
 
 namespace FleetApi.Endpoints;
@@ -20,6 +21,7 @@ public static class TelemetryEndpoints
             TelemetryRequest request,
             FleetDbContext db,
             AlertEvaluator evaluator,
+            RoutingService routing,
             TimeProvider clock,
             CancellationToken ct) =>
         {
@@ -50,9 +52,15 @@ public static class TelemetryEndpoints
             db.Alerts.AddRange(alerts);
             await db.SaveChangesAsync(ct);
 
+            // A low battery is only useful to report together with where to go next.
+            var nearestStation = alerts.Any(a => a.Type == AlertType.LowBattery) && routing.Covers(reading.Latitude, reading.Longitude)
+                ? routing.NearestStation(reading.Latitude, reading.Longitude, kind: null, CostMetric.Time)
+                : null;
+
             var response = new IngestResponse(
                 TelemetryResponse.From(reading),
-                alerts.Select(AlertResponse.From).ToList());
+                alerts.Select(AlertResponse.From).ToList(),
+                nearestStation);
             return Results.Created($"/vehicles/{vehicleId}/telemetry/{reading.Id}", response);
         });
 

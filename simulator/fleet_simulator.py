@@ -61,6 +61,19 @@ class FleetClient:
             self._url(f"/vehicles/{vehicle_id}/telemetry"), params={"limit": limit}, timeout=self.timeout
         )
 
+    def get_stations(self, kind: str | None = None) -> requests.Response:
+        params = {"kind": kind} if kind else None
+        return self.session.get(self._url("/stations"), params=params, timeout=self.timeout)
+
+    def get_route(self, start: tuple[float, float], goal: tuple[float, float], **params) -> requests.Response:
+        query = {"fromLat": start[0], "fromLon": start[1], "toLat": goal[0], "toLon": goal[1], **params}
+        return self.session.get(self._url("/routes"), params=query, timeout=self.timeout)
+
+    def get_nearest_station(self, vehicle_id: int, **params) -> requests.Response:
+        return self.session.get(
+            self._url(f"/vehicles/{vehicle_id}/nearest-station"), params=params, timeout=self.timeout
+        )
+
     def get_alerts(self, vehicle_id: int | None = None) -> requests.Response:
         path = f"/vehicles/{vehicle_id}/alerts" if vehicle_id is not None else "/alerts"
         return self.session.get(self._url(path), timeout=self.timeout)

@@ -1,335 +1,275 @@
-# Fleet Telemetry Testbed
+# Fleet Telemetry Testbed: A* routing on real Ho Chi Minh City streets
 
 [![CI](https://github.com/DanielQH07/fleet-telemetry-testbed/actions/workflows/ci.yml/badge.svg)](https://github.com/DanielQH07/fleet-telemetry-testbed/actions/workflows/ci.yml)
 ![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB)
-![Tests](https://img.shields.io/badge/automated%20tests-47-success)
+![Tests](https://img.shields.io/badge/automated%20tests-75-success)
+![Map data](https://img.shields.io/badge/map-OpenStreetMap-7EBC6F)
 
-A small vehicle-fleet backend built to practise **test automation and release readiness**:
-a C# REST API that receives telemetry from vehicles and raises safety alerts, protected by
-unit, integration and end-to-end tests that run in GitHub Actions on every push and pull request.
+I built this project to **learn the A\* search algorithm properly**: not as pseudocode, but
+implemented from scratch, run on a **real city road network**, and proven correct by tests.
 
-![How a fleet telemetry system works](docs/real-world-scenario.svg)
+The setting is a small vehicle-fleet backend in C#. Vehicles report their position, speed and
+battery; when a battery runs low, the server uses A\* on the OpenStreetMap streets of central
+Ho Chi Minh City to send the vehicle to the **nearest charging or fuel station by road**.
+
+![A* vs Dijkstra on real HCMC streets](docs/astar-vs-dijkstra.png)
+
+> Both searches find the same 2.93 km route from Ben Thanh Market to Tan Dinh Church.
+> Dijkstra has to look at **1,506** intersections; A\* looks at **182**.
 
 ---
 
 ## Table of contents
 
-1. [Motivation](#motivation)
-2. [The real-world problem](#the-real-world-problem)
-3. [The data](#the-data)
-4. [How it is evaluated](#how-it-is-evaluated)
-5. [Architecture](#architecture)
-6. [API reference](#api-reference)
-7. [Run it](#run-it)
-8. [CI pipeline](#ci-pipeline)
-9. [Design decisions](#design-decisions)
-10. [What this project demonstrates](#what-this-project-demonstrates)
-11. [Limitations and roadmap](#limitations-and-roadmap)
+1. [Why this project](#why-this-project)
+2. [The data](#the-data)
+3. [How A\* works here](#how-a-works-here)
+4. [Results](#results)
+5. [How correctness is tested](#how-correctness-is-tested)
+6. [What the API does](#what-the-api-does)
+7. [Architecture](#architecture)
+8. [Run it](#run-it)
+9. [What I learned](#what-i-learned)
+10. [Limitations and next steps](#limitations-and-next-steps)
 
 ---
 
-## Motivation
+## Why this project
 
-Connected vehicles (delivery trucks, buses, police cars, electric scooters) constantly report
-their position, speed and battery to a back-end server. Operators rely on that server to spot
-problems in real time. **If the backend silently drops a reading or misses an alert, nobody
-notices until something goes wrong on the road.**
+A\* is usually taught on a small grid with a Manhattan-distance heuristic. That hides the questions
+that matter once the graph is real:
 
-That makes the *testing* of such systems as important as the features themselves. Teams that
-own vehicle software usually have a dedicated "test, automation and release readiness" function
-whose job is to prove, automatically and on every change, that the end-to-end flow from vehicle
-to server still works.
+- Real streets are **one-way**, curved, and have different **speed limits**. Is the "straight line"
+  heuristic still safe, and is it still useful?
+- Optimising for **time** instead of distance changes the heuristic. How much does that cost?
+- How do you search for the **nearest of many goals** (72 stations) without running 72 searches?
+- How do you **prove** your implementation is right, beyond "the route looks plausible"?
 
-This project is a compact, self-contained version of that problem:
-
-- a **realistic backend** (validation, persistence, business rules, REST contract), and
-- a **layered automated test suite** that guards it, including a simulator that plays the role
-  of the vehicles so the whole flow can be tested without hardware.
-
-The goal is not to build a production fleet platform, but to practise the engineering habits
-that keep one reliable: clean OOP design, contract-first REST APIs, regression tests at the
-right layer, and CI that blocks a broken change before it ships.
-
-## The real-world problem
-
-A typical scenario the system handles:
-
-1. **Truck 07** is driving in Ho Chi Minh City. Every ~10 seconds its telematics unit sends a reading.
-2. One reading says the truck is doing **134.7 km/h** with **14.2 %** battery left.
-3. The API validates the reading, stores it, and runs the alert rules. Two rules fire:
-   *Overspeed* (limit 120 km/h) and *LowBattery* (threshold 20 %).
-4. A fleet operator sees both alerts and can call the driver or reroute the truck to a charger.
-
-At the same time, the system must **reject bad data**: a faulty sensor reporting 150 % battery
-or a latitude of 91° must not be stored or trigger false alerts.
+To answer these, I implemented Dijkstra and A\* myself (no routing library), ran them on real
+OpenStreetMap data, measured them against each other on 1,000 random routes, and wrote tests that
+treat Dijkstra as the ground truth for A\*.
 
 ## The data
 
-### What a reading looks like
+### Road network: real, from OpenStreetMap
 
-Each vehicle sends one **telemetry reading** at a time:
+[`tools/build_graph.py`](tools/build_graph.py) downloads the drivable street network of central
+Ho Chi Minh City with [OSMnx](https://github.com/gboeing/osmnx) and writes a compact file,
+[`data/hcmc_graph.json.gz`](data/hcmc_graph.json.gz) (173 KB), that the C# code loads at startup.
 
-| Field | Type | Valid range | Meaning |
+| | |
+|---|---|
+| Area | lat 10.75 – 10.81, lon 106.66 – 106.72 (≈ 6.6 × 6.6 km: Districts 1, 3, 4, 5, 10, Phu Nhuan, part of Binh Thanh) |
+| Intersections (nodes) | **5,516** |
+| Directed road segments (edges) | **12,341** (one-way streets have one direction only) |
+| Segments with a speed limit tagged in OSM | 2,400 (19 %) |
+| Speed limit when untagged | 60 km/h on trunk/primary roads, 50 km/h elsewhere (approximation of Vietnamese urban limits) |
+| Stations | **72**: 3 EV charging stations + 69 fuel stations (OSM `amenity=charging_station` / `amenity=fuel`) |
+
+Only 3 EV charging stations are mapped in this area of OpenStreetMap, so fuel stations are included
+as well. Every station keeps its OSM id (e.g. `node/13306066684`), so it can be checked on
+openstreetmap.org.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the ODbL.
+
+### Vehicle telemetry: simulated
+
+There is no real fleet behind this repo. A [Python simulator](simulator/fleet_simulator.py)
+generates vehicles driving around District 1: position drifts with every reading, battery drains
+0.5–2 % per reading, and speed occasionally exceeds the limit. A `--seed` makes every run
+reproducible, which is what lets the tests know exactly which alerts *should* appear.
+
+## How A\* works here
+
+A\* explores intersections in order of **f(n) = g(n) + h(n)**:
+
+- **g(n)**: the real cost from the start to intersection *n* along the roads found so far;
+- **h(n)**: an estimate of the remaining cost from *n* to the goal.
+
+If *h* never overestimates the true remaining cost (it is **admissible**), and never drops by more
+than the cost of a single road (it is **consistent**), A\* is guaranteed to return the optimal
+route while expanding far fewer nodes than Dijkstra, which is simply A\* with *h = 0*.
+In this repo they are literally the same function ([`PathFinder.cs`](src/FleetApi/Routing/PathFinder.cs)):
+Dijkstra passes a heuristic that returns 0.
+
+| Optimise for | Edge cost | Heuristic h(n) | Why it is admissible |
 |---|---|---|---|
-| `latitude` | number | -90 … 90 | GPS latitude (degrees) |
-| `longitude` | number | -180 … 180 | GPS longitude (degrees) |
-| `speedKph` | number | 0 … 400 | Current speed in km/h |
-| `batteryPercent` | number | 0 … 100 | Remaining battery / fuel level |
-| `timestampUtc` | ISO-8601, optional | not more than 5 min in the future | When the reading was taken (defaults to server time) |
+| **Distance** | road length (m) | great-circle (haversine) distance to the goal | no road can be shorter than the straight line |
+| **Time** | length ÷ speed limit (s) | haversine distance ÷ **fastest** speed limit in the map | nothing can drive the straight line faster than the fastest road allows |
 
-Vehicles are identified by a **VIN** (Vehicle Identification Number): 17 characters, letters
-and digits, never `I`, `O` or `Q` (the real-world ISO 3779 format).
+**Nearest of many goals.** To find the closest station, the heuristic is the straight-line
+distance to the *closest* station. The search stops at the first station it settles, which is the
+nearest by road: one search instead of 72.
 
-### Real request / response examples
+**Snapping GPS to the graph.** A vehicle's GPS position is snapped to the closest intersection
+before searching.
 
-Captured from a local run of the API:
+## Results
 
-<details open>
-<summary><b>A normal reading: stored, no alerts</b></summary>
+Measured by [`benchmarks/RoutingBenchmark`](benchmarks/RoutingBenchmark/Program.cs) on 1,000 random
+start/goal pairs (seed 42, Release build). Full output: [`docs/benchmark-results.md`](docs/benchmark-results.md).
 
-```http
-POST /vehicles/1/telemetry
-{ "latitude": 10.7769, "longitude": 106.7009, "speedKph": 58.4, "batteryPercent": 76.5,
-  "timestampUtc": "2026-12-16T08:00:00Z" }
-```
+| Optimise | Straight-line distance | Routes | Dijkstra nodes | A\* nodes | Nodes saved | Dijkstra ms | A\* ms | Mismatches |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Distance | < 1 km | 83 | 274 | 81 | 70 % | 0.09 | 0.05 | 0 |
+| Distance | 1 – 3 km | 367 | 1,554 | 317 | 80 % | 0.57 | 0.15 | 0 |
+| Distance | ≥ 3 km | 550 | 3,810 | 956 | 75 % | 1.39 | 0.51 | 0 |
+| **Distance** | **all** | **1,000** | **2,689** | **649** | **76 %** | **0.98** | **0.34** | **0** |
+| Time | < 1 km | 83 | 280 | 124 | 56 % | 0.08 | 0.05 | 0 |
+| Time | 1 – 3 km | 367 | 1,574 | 581 | 63 % | 0.48 | 0.23 | 0 |
+| Time | ≥ 3 km | 550 | 3,798 | 1,786 | 53 % | 1.15 | 0.77 | 0 |
+| **Time** | **all** | **1,000** | **2,690** | **1,206** | **55 %** | **0.81** | **0.51** | **0** |
+
+*Timings are from one run on a laptop and only meaningful relative to each other.*
+
+**What the numbers show**
+
+- **A\* never disagreed with Dijkstra** on any of the 2,000 routes: same optimal cost every time.
+- For shortest-distance routing, A\* expands **76 % fewer** intersections and is ~3× faster.
+- For fastest-time routing the saving drops to **55 %**. The reason is in the data: the time
+  heuristic divides by the *fastest* speed limit in the map, which is 80 km/h, but only 3 of the
+  12,341 road segments have that limit; almost all roads are 50–60 km/h. The heuristic therefore
+  underestimates the remaining time by roughly a third, so it guides the search less tightly.
+  A single unusually fast road weakens the heuristic for the whole city. Fixing that properly needs
+  techniques such as landmarks (ALT), which is a natural next step.
+
+### Low battery → nearest station
+
+![Nearest station by road](docs/nearest-station.png)
+
+When a reading triggers a `LowBattery` alert inside the mapped area, the API response includes the
+nearest station by road and the A\* route to it:
+
 ```json
 {
-  "reading": { "id": 1, "vehicleId": 1, "timestampUtc": "2026-12-16T08:00:00Z",
-               "latitude": 10.7769, "longitude": 106.7009, "speedKph": 58.4, "batteryPercent": 76.5 },
-  "alerts": []
+  "alerts": [{ "type": "LowBattery", "message": "Battery 9% is below 20%" }],
+  "nearestStation": {
+    "station": { "id": "way/718492440", "kind": "Fuel", "name": "Cửa hàng Xăng dầu Petrolimex Số 01",
+                 "operator": "Petrolimex", "lat": 10.7841776, "lon": 106.6970933 },
+    "route": { "algorithm": "AStar", "optimize": "Time", "distanceM": 1221.2, "durationS": 79.9,
+               "nodesExpanded": 59,
+               "path": [[10.787102, 106.7048614], [10.7862349, 106.70399], "... 13 intersections"] }
+  }
 }
 ```
-</details>
 
-<details open>
-<summary><b>A dangerous reading: two alerts raised</b></summary>
-
-```http
-POST /vehicles/1/telemetry
-{ "latitude": 10.78, "longitude": 106.70, "speedKph": 134.7, "batteryPercent": 14.2,
-  "timestampUtc": "2026-12-16T08:00:10Z" }
-```
-```json
-{
-  "reading": { "id": 2, "vehicleId": 1, "speedKph": 134.7, "batteryPercent": 14.2, "...": "..." },
-  "alerts": [
-    { "id": 1, "vehicleId": 1, "telemetryReadingId": 2, "type": "Overspeed",
-      "message": "Speed 134.7 km/h exceeds limit of 120 km/h" },
-    { "id": 2, "vehicleId": 1, "telemetryReadingId": 2, "type": "LowBattery",
-      "message": "Battery 14.2% is below 20%" }
-  ]
-}
-```
-</details>
-
-<details>
-<summary><b>A faulty sensor reading: rejected with 400</b></summary>
-
-```http
-POST /vehicles/1/telemetry
-{ "latitude": 10.78, "longitude": 106.70, "speedKph": 60, "batteryPercent": 150 }
-```
-```json
-{
-  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
-  "title": "One or more validation errors occurred.",
-  "status": 400,
-  "errors": { "batteryPercent": ["batteryPercent must be between 0 and 100."] }
-}
-```
-</details>
-
-### Where the data comes from
-
-There is **no real vehicle fleet behind this repo**, and no public dataset is used. Instead, the
-[Python simulator](simulator/fleet_simulator.py) generates **synthetic telemetry**:
-
-- each simulated vehicle starts in central Ho Chi Minh City (10.7769, 106.7009) and drifts a
-  little with every reading, like a vehicle moving through the city;
-- the battery drains by 0.5–2 % per reading, so long runs eventually trigger low-battery alerts;
-- speed is normally 0–110 km/h, and with a configurable probability (`--overspeed-prob`) the
-  vehicle speeds at 125–180 km/h;
-- readings are 10 seconds apart, and a `--seed` makes every run exactly reproducible.
-
-Synthetic data is a deliberate choice for testing: because we know exactly what was sent, we can
-compute exactly which alerts *should* appear and compare them with what the API actually returns.
-With real data you would not have that ground truth.
-
-## How it is evaluated
-
-"Evaluation" here means **proving the system behaves correctly**, not measuring model accuracy.
+## How correctness is tested
 
 ![Test strategy](docs/test-strategy.svg)
 
-| Layer | Tests | Tooling | What it proves |
-|---|---:|---|---|
-| Unit | 26 | xUnit | Alert rules and validation are correct, including boundaries (exactly 120 km/h does **not** alert, 120.1 does) |
-| Integration | 13 | xUnit + `WebApplicationFactory` + in-memory SQLite | The full HTTP pipeline works: status codes, persistence, newest-first ordering, cascade deletes |
-| End-to-end | 8 | PyTest + simulator + Docker | The real container works when driven like a fleet of vehicles |
-| **Total** | **47** | | All run on every push in CI |
+| Layer | Tests | What it proves |
+|---|---:|---|
+| **Unit**: toy graphs | 11 | A\* and Dijkstra on graphs where the answer is obvious: grids, a one-way street that cannot be driven backwards, a short-but-slow road vs a long-but-fast one (distance and time pick different routes), start = goal, several goals |
+| **Unit**: real-map properties | 5 | On the real HCMC graph, with seeded random routes: **A\* cost = Dijkstra cost** (both metrics), every route follows real edges and sums to its reported cost, no route is shorter than the straight line, and the one-search nearest-station result equals checking all 72 stations one by one |
+| **Unit**: alerts & validation | 26 | Alert thresholds at their exact boundaries, VIN and telemetry validation |
+| **Integration** | 21 | The full ASP.NET pipeline in memory: routing endpoints, coverage checks, low-battery suggestions, CRUD, persistence |
+| **End-to-end** | 12 | The real Docker container driven over HTTP by PyTest and the fleet simulator |
+| **Total** | **75** | All run on every push in GitHub Actions |
 
-### The simulator oracle
+The key idea is **using a simpler algorithm as an oracle**: Dijkstra is easy to get right and has
+no heuristic, so if A\* ever returns a different cost, the heuristic or the implementation is wrong.
 
-The most important E2E test, `test_simulated_fleet_alerts_match_oracle`, works like this:
+## What the API does
 
-1. The simulator registers 3 vehicles and streams **180 readings** (seed 42, 20 % overspeed probability).
-2. For every reading, an independent Python function (`expected_alerts`) computes which alerts
-   *should* be raised from the raw numbers.
-3. The test compares that with the alerts the API actually returned and fails on **any mismatch**.
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/routes?fromLat&fromLon&toLat&toLon&optimize=Time\|Distance&algorithm=AStar\|Dijkstra&includeExplored=false` | Route between two points; `includeExplored` returns every intersection the search looked at |
+| `GET` | `/stations?kind=Charging\|Fuel` | Stations from OpenStreetMap |
+| `GET` | `/vehicles/{id}/nearest-station?kind&optimize` | Nearest station by road from the vehicle's last position |
+| `GET` | `/roads/nearest?lat&lon` | The road a point is on, with its speed limit and whether that limit came from OSM |
+| `POST` | `/vehicles/{id}/telemetry` | Ingest a reading; raises `Overspeed` / `LowBattery` alerts, and suggests a station on low battery |
+| `GET/POST/DELETE` | `/vehicles`, `/vehicles/{id}` | Register vehicles (VIN validated, unique) |
+| `GET` | `/vehicles/{id}/telemetry`, `/vehicles/{id}/alerts`, `/alerts?type=` | History |
 
-This "oracle" approach catches bugs that hand-written examples miss, for example a rule using
-`>=` instead of `>`, or a threshold read from the wrong config key.
-
-A larger manual run against the API:
-
-```text
-$ python -m simulator.fleet_simulator --vehicles 5 --readings 40 --overspeed-prob 0.15 --seed 7
-vehicles=5 readings=200 alerts=40 mismatches=0
-```
+Points outside the mapped area return `400` (routes) or `422` (vehicle position), with a message
+giving the covered bounds.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    SIM["Vehicle simulator<br/>(Python)"] -- "POST /vehicles/{id}/telemetry" --> API
+    OSM["OpenStreetMap"] -- "tools/build_graph.py (OSMnx)" --> FILE[("data/hcmc_graph.json.gz")]
+    FILE --> GRAPH
+    SIM["Vehicle simulator<br/>(Python)"] -- "POST telemetry" --> EP
     subgraph API["Fleet API (C# / ASP.NET Core 8)"]
         direction TB
-        EP["Endpoints<br/>(minimal APIs)"] --> VAL["RequestValidator"]
-        EP --> EVAL["AlertEvaluator"]
-        EVAL --> R1["OverspeedRule"]
-        EVAL --> R2["LowBatteryRule"]
+        EP["Endpoints"] --> RULES["Alert rules<br/>Overspeed · LowBattery"]
+        EP --> RS["RoutingService"]
+        RS --> PF["PathFinder<br/>A* / Dijkstra"]
+        PF --> GRAPH["RoadGraph<br/>adjacency list"]
         EP --> DB[("SQLite via EF Core")]
     end
-    E2E["PyTest E2E suite"] -- "drives" --> SIM
-    E2E -- "asserts via REST" --> API
 ```
 
 ```
 src/FleetApi/
-├── Domain/          Vehicle, TelemetryReading, Alert entities
-├── Data/            FleetDbContext (EF Core, unique VIN index, cascade deletes, UTC handling)
-├── Alerts/          IAlertRule, OverspeedRule, LowBatteryRule, AlertEvaluator, AlertOptions
-├── Contracts/       Request/response records + RequestValidator
-├── Endpoints/       Vehicle, telemetry and alert routes
-└── Program.cs       DI wiring and startup
-tests/FleetApi.UnitTests/         Rule and validator tests
-tests/FleetApi.IntegrationTests/  In-memory API tests
-simulator/                        Fleet simulator + API client (Python)
-e2e/                              PyTest end-to-end suite
-docs/                             Diagrams used in this README
-```
-
-## API reference
-
-| Method | Route | Success | Errors |
-|---|---|---|---|
-| `GET` | `/health` | `200 {"status":"ok"}` | |
-| `GET` | `/vehicles` | `200` list | |
-| `POST` | `/vehicles` | `201` + `Location` header | `400` invalid VIN/name, `409` VIN already registered |
-| `GET` | `/vehicles/{id}` | `200` | `404` |
-| `DELETE` | `/vehicles/{id}` | `204` (also deletes its readings and alerts) | `404` |
-| `POST` | `/vehicles/{id}/telemetry` | `201` reading + alerts raised | `400` out-of-range values, `404` unknown vehicle |
-| `GET` | `/vehicles/{id}/telemetry?limit=50` | `200` newest first (limit 1–500) | `404` |
-| `GET` | `/vehicles/{id}/alerts` | `200` | `404` |
-| `GET` | `/alerts?type=Overspeed` | `200` fleet-wide, optional type filter | `400` unknown type |
-
-Alert thresholds are configurable in [`appsettings.json`](src/FleetApi/appsettings.json):
-
-```json
-"Alerts": { "SpeedLimitKph": 120, "LowBatteryPercent": 20 }
+├── Routing/       RoadGraph, PathFinder (A*/Dijkstra), GeoMath (haversine), RoutingService
+├── Alerts/        IAlertRule, OverspeedRule, LowBatteryRule, AlertEvaluator
+├── Endpoints/     Vehicle, telemetry, alert and routing routes
+├── Contracts/     Request/response records, validation
+├── Data/ Domain/  EF Core model
+tests/             xUnit unit tests (incl. real-map property tests) and integration tests
+benchmarks/        A* vs Dijkstra benchmark on the real map
+tools/             build_graph.py (OSM download), plot_routes.py (README figures)
+simulator/ e2e/    Python fleet simulator and PyTest end-to-end suite
 ```
 
 ## Run it
 
-**Prerequisites:** .NET 8 SDK, Python 3.12, Docker.
+**Prerequisites:** .NET 8 SDK, Python 3.12, Docker (for the container and E2E tests).
 
 ```bash
-# 1. Unit + integration tests (no Docker needed)
+# Unit + integration tests, including A* vs Dijkstra on the real map
 dotnet test
 
-# 2. Start the API in Docker
-docker compose up -d --build
+# Benchmark A* against Dijkstra on 1,000 random routes
+dotnet run -c Release --project benchmarks/RoutingBenchmark -- 1000 42
 
-# 3. End-to-end tests against the running container
+# Start the API and run the end-to-end tests
+docker compose up -d --build
 pip install -r requirements.txt
 pytest -v
 
-# 4. Stream a simulated fleet and watch the alert counts
-python -m simulator.fleet_simulator --vehicles 5 --readings 20 --overspeed-prob 0.1
+# Try a route: Ben Thanh Market -> Notre-Dame Cathedral
+curl "http://localhost:8080/routes?fromLat=10.7725&fromLon=106.6980&toLat=10.7798&toLon=106.6990"
 
-# 5. Clean up
 docker compose down -v
 ```
 
-The API listens on `http://localhost:8080`. Point the E2E suite at another environment with
-`FLEET_API_URL=https://staging.example.com pytest`.
-
-Without Docker, you can run the API directly:
+Rebuilding the map or the figures needs the extra Python packages `osmnx` and `matplotlib`:
 
 ```bash
-dotnet run --project src/FleetApi --urls http://localhost:8080
+pip install osmnx matplotlib
+python tools/build_graph.py      # re-download OpenStreetMap data
+python tools/plot_routes.py      # redraw docs/*.png from a running API
 ```
 
-## CI pipeline
+## What I learned
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request:
+- **Admissible vs consistent heuristics**, and why a closed set needs the stronger property.
+  Haversine distance is consistent for road length because every road segment is at least as
+  long as the straight line between its ends.
+- **The heuristic's strength matters as much as its correctness.** Switching from distance to time
+  kept A\* correct but cut its advantage from 76 % to 55 %, because one 80 km/h road sets the bound
+  for the whole map.
+- **Multi-goal search**: one A\* with "distance to the closest goal" replaces 72 separate searches.
+- **Testing algorithms with an oracle and properties** instead of hand-picked examples. Hand-picked
+  routes would never have covered 2,000 random pairs across one-way streets.
+- **Real data is messy**: only 19 % of roads have a speed limit tagged, and only 3 EV chargers are
+  mapped, so the defaults and the inclusion of fuel stations had to be explicit decisions.
 
-```mermaid
-flowchart LR
-    A["push / PR"] --> B["Restore + build<br/>(Release)"]
-    B --> C["Unit + integration tests<br/>TRX report uploaded"]
-    C --> D["Build Docker image<br/>docker compose up"]
-    D --> E["PyTest E2E<br/>JUnit report uploaded"]
-    E --> F["API logs printed on failure<br/>containers torn down"]
-```
+## Limitations and next steps
 
-The E2E job only starts if the faster .NET tests pass, so a broken unit test gives feedback in
-under a minute without spending time on Docker builds.
+- GPS points snap to the nearest **intersection**, not the nearest point on a road; a vehicle in the
+  middle of a long street may start its route from the wrong end.
+- Travel time assumes every road is driven at its speed limit; there is no traffic data.
+- The map covers about 6.6 × 6.6 km; positions outside it are rejected.
+- No authentication and synchronous ingestion; a real fleet backend would use a message queue.
 
-## Design decisions
+Next:
 
-- **Strategy pattern for alert rules.** Each rule is a small class implementing `IAlertRule`.
-  Adding a new rule (for example a geofence) means one new class and one DI line, with no change
-  to the endpoint code.
-- **Validation returns RFC 7807 problem details.** Clients get a machine-readable error per field
-  instead of a generic 500.
-- **`TimeProvider` injection.** Time is injected instead of calling `DateTime.UtcNow` directly,
-  so time-dependent logic can be tested deterministically.
-- **SQLite + EF Core.** Zero-setup database that works the same in tests, Docker and CI.
-  A value converter forces every `DateTime` read back from SQLite to UTC.
-- **Each integration test class gets its own in-memory database**, and tests generate random
-  VINs, so they never interfere with each other.
-- **Seeded simulator.** The same seed always produces the same fleet, so a failing E2E run can be
-  reproduced exactly.
-
-## What this project demonstrates
-
-| Skill | Where to look |
-|---|---|
-| C# / ASP.NET Core REST API design | [`src/FleetApi/Endpoints`](src/FleetApi/Endpoints) |
-| Object-oriented design (interfaces, DI, strategy pattern) | [`src/FleetApi/Alerts/AlertRules.cs`](src/FleetApi/Alerts/AlertRules.cs) |
-| Database access with EF Core | [`src/FleetApi/Data/FleetDbContext.cs`](src/FleetApi/Data/FleetDbContext.cs) |
-| Unit testing with boundary cases | [`tests/FleetApi.UnitTests`](tests/FleetApi.UnitTests) |
-| Integration testing an HTTP API in memory | [`tests/FleetApi.IntegrationTests`](tests/FleetApi.IntegrationTests) |
-| Python test tooling and simulation | [`simulator/`](simulator), [`e2e/`](e2e) |
-| Containerisation | [`Dockerfile`](Dockerfile), [`docker-compose.yml`](docker-compose.yml) |
-| CI/CD with GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
-
-## Limitations and roadmap
-
-This is a learning project, and some things are intentionally simplified:
-
-- **No authentication.** A real system would authenticate each vehicle (e.g. mutual TLS or API keys).
-- **Synchronous ingestion.** Real fleets send millions of readings; production systems put a
-  message queue (Kafka, MQTT, Azure Event Hubs) between vehicles and the API.
-- **SQLite** is fine for a demo but not for concurrent writes at scale; PostgreSQL or a
-  time-series database would be used in production.
-- **No UI.** The dashboard in the diagram is illustrative.
-
-Planned next steps:
-
-- [ ] Geofence rule: alert when a vehicle leaves an allowed area
-- [ ] Replay a public GPS trace dataset through the simulator for more realistic movement
-- [ ] Playwright tests for a small React dashboard
-- [ ] Contract tests to lock the JSON schema between vehicle and server
+- [ ] **ALT heuristic** (A\* with landmarks and the triangle inequality) to recover the lost speed-up when optimising for time
+- [ ] **Bidirectional search** and a comparison against A\*
+- [ ] Snap GPS points to the nearest road segment instead of the nearest intersection
+- [ ] Larger map (whole city) to see how the algorithms scale
