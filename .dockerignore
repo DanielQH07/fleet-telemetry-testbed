@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+**/*.db
+.git/
+.github/
+e2e/
+simulator/
+tests/
+**/__pycache__/
