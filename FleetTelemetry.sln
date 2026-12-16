@@ -13,6 +13,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FleetApi.UnitTests", "tests
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FleetApi.IntegrationTests", "tests\FleetApi.IntegrationTests\FleetApi.IntegrationTests.csproj", "{68185B2B-168E-4094-BAF0-009B1646F168}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "benchmarks", "benchmarks", "{0564FAA8-CAD4-40ED-9373-D3A60B002A88}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoutingBenchmark", "benchmarks\RoutingBenchmark\RoutingBenchmark.csproj", "{C6FE8B8F-FB5C-407F-8518-8BCAF404F207}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -34,10 +38,15 @@ Global
 		{68185B2B-168E-4094-BAF0-009B1646F168}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{68185B2B-168E-4094-BAF0-009B1646F168}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{68185B2B-168E-4094-BAF0-009B1646F168}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C6FE8B8F-FB5C-407F-8518-8BCAF404F207}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C6FE8B8F-FB5C-407F-8518-8BCAF404F207}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C6FE8B8F-FB5C-407F-8518-8BCAF404F207}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C6FE8B8F-FB5C-407F-8518-8BCAF404F207}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{109FD895-BDBB-4314-B31F-753C6B951014} = {F020D36A-7CD5-4984-B754-74EBA07DD1AA}
 		{FC0E10F4-DA1A-4A15-A711-01F386783C4A} = {6E6BE312-4464-4390-A0EA-C167145F8006}
 		{68185B2B-168E-4094-BAF0-009B1646F168} = {6E6BE312-4464-4390-A0EA-C167145F8006}
+		{C6FE8B8F-FB5C-407F-8518-8BCAF404F207} = {0564FAA8-CAD4-40ED-9373-D3A60B002A88}
 	EndGlobalSection
 EndGlobal

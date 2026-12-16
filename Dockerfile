@@ -3,6 +3,7 @@ WORKDIR /src
 COPY src/FleetApi/FleetApi.csproj src/FleetApi/
 RUN dotnet restore src/FleetApi/FleetApi.csproj
 COPY src/FleetApi/ src/FleetApi/
+COPY data/ data/
 RUN dotnet publish src/FleetApi/FleetApi.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0

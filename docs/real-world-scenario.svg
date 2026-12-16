@@ -63,8 +63,8 @@
   <text x="485" y="285" text-anchor="middle" font-size="11" fill="#475569">LowBattery: battery &lt; 20 %</text>
 
   <text x="485" y="330" text-anchor="middle" font-size="12" fill="#334155">C# · ASP.NET Core 8 · REST</text>
-  <text x="485" y="348" text-anchor="middle" font-size="12" fill="#334155">tested by 47 automated tests</text>
-  <text x="485" y="366" text-anchor="middle" font-size="12" fill="#334155">on every push (GitHub Actions)</text>
+  <text x="485" y="348" text-anchor="middle" font-size="12" fill="#334155">A* routing on real OSM streets</text>
+  <text x="485" y="366" text-anchor="middle" font-size="12" fill="#334155">75 automated tests in CI</text>
 
   <!-- arrow 2 -> 3 -->
   <line x1="625" y1="225" x2="675" y2="225" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow)"/>
@@ -88,8 +88,8 @@
   <rect x="770" y="268" width="80" height="6" rx="3" fill="#0f172a"/>
 
   <text x="810" y="300" text-anchor="middle" font-size="12" fill="#334155">The dispatcher calls the driver,</text>
-  <text x="810" y="316" text-anchor="middle" font-size="12" fill="#334155">reroutes to a charger, or files</text>
-  <text x="810" y="332" text-anchor="middle" font-size="12" fill="#334155">a safety report.</text>
+  <text x="810" y="316" text-anchor="middle" font-size="12" fill="#334155">or sends the truck along the A*</text>
+  <text x="810" y="332" text-anchor="middle" font-size="12" fill="#334155">route to the nearest station.</text>
   <text x="810" y="362" text-anchor="middle" font-size="11" font-style="italic" fill="#64748b">(dashboard is illustrative;</text>
   <text x="810" y="377" text-anchor="middle" font-size="11" font-style="italic" fill="#64748b">this repo provides the API)</text>
 </svg>

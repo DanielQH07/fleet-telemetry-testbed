@@ -25,6 +25,11 @@ jobs:
       - name: Test
         run: dotnet test --no-build -c Release --logger trx --results-directory TestResults
 
+      - name: Benchmark A* vs Dijkstra on the real map
+        run: |
+          dotnet run -c Release --no-build --project benchmarks/RoutingBenchmark -- 300 42 | tee benchmark.md
+          cat benchmark.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

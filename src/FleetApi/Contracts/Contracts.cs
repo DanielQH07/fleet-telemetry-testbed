@@ -1,4 +1,5 @@
 using FleetApi.Domain;
+using FleetApi.Routing;
 
 namespace FleetApi.Contracts;
 
@@ -41,4 +42,29 @@ public sealed record AlertResponse(
         new(a.Id, a.VehicleId, a.TelemetryReadingId, a.Type, a.Message, a.CreatedAtUtc);
 }
 
-public sealed record IngestResponse(TelemetryResponse Reading, IReadOnlyList<AlertResponse> Alerts);
+/// <param name="NearestStation">Set when a LowBattery alert fires inside the mapped area.</param>
+public sealed record IngestResponse(
+    TelemetryResponse Reading,
+    IReadOnlyList<AlertResponse> Alerts,
+    NearestStationResponse? NearestStation = null);
+
+public sealed record StationResponse(string Id, StationKind Kind, string? Name, string? Operator, double Lat, double Lon)
+{
+    public static StationResponse From(Station s) => new(s.Id, s.Kind, s.Name, s.Operator, s.Lat, s.Lon);
+}
+
+/// <param name="Path">[lat, lon] of every intersection on the route, in order.</param>
+/// <param name="Explored">[lat, lon] of every node the search expanded, when requested.</param>
+public sealed record RouteResponse(
+    Algorithm Algorithm,
+    CostMetric Optimize,
+    double DistanceM,
+    double DurationS,
+    int NodesExpanded,
+    IReadOnlyList<double[]> Path,
+    IReadOnlyList<double[]>? Explored = null);
+
+public sealed record NearestStationResponse(StationResponse Station, RouteResponse Route);
+
+/// <param name="SpeedLimitSource">"osm" when the road is tagged in OpenStreetMap, otherwise "default".</param>
+public sealed record RoadResponse(string? Name, string Highway, double SpeedLimitKph, string SpeedLimitSource, double DistanceM);
